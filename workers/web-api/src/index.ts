@@ -23,7 +23,11 @@ interface Env {
   GEMINI_API_KEY?: string;
   /** Optional per-user daily cap for /v1/gemini/generate (default 200). */
   GEMINI_DAILY_LIMIT?: string;
-  /** Optional KV namespace for the daily cap. Without it the cap is per-isolate, best effort. */
+  /**
+   * Optional KV namespace for the daily cap, shared across isolates. KV has no atomic
+   * increment, so a burst of parallel calls can slip a few past the cap; it bounds abuse,
+   * it isn't an exact meter. Without it the cap is per-isolate, best effort.
+   */
   GEMINI_USAGE?: {
     get: (key: string) => Promise<string | null>;
     put: (key: string, value: string, opts?: { expirationTtl?: number }) => Promise<void>;
@@ -36,9 +40,11 @@ const VISION_MODEL = '@cf/meta/llama-3.2-11b-vision-instruct';
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 
 const GEMINI_ALLOWED_MODELS = new Set(['gemini-2.5-flash']);
-const GEMINI_MAX_PROMPT_CHARS = 20_000;
+// The app's receipt prompt is ~9k chars of instructions + up to 8k of OCR + up to 3
+// correction examples (1.5k OCR each plus their item lists), so leave room for that.
+const GEMINI_MAX_PROMPT_CHARS = 60_000;
 const GEMINI_MAX_OUTPUT_TOKENS = 4096;
-const GEMINI_MAX_BODY_BYTES = 64 * 1024;
+const GEMINI_MAX_BODY_BYTES = 192 * 1024;
 const GEMINI_DEFAULT_DAILY_LIMIT = 200;
 const geminiUsageFallback = new Map<string, number>();
 
@@ -136,7 +142,7 @@ function sanitizeGeminiRequest(raw: unknown): { contents: unknown[]; generationC
   return { contents: cleanContents, generationConfig: cleanConfig };
 }
 
-/** Counts one call for this uid today. Returns false once the daily cap is reached. */
+/** Counts one call for this uid today (approximate under parallel calls, see GEMINI_USAGE). Returns false once the cap is reached. */
 async function takeGeminiQuota(uid: string, env: Env): Promise<boolean> {
   const limit = Number(env.GEMINI_DAILY_LIMIT) > 0 ? Number(env.GEMINI_DAILY_LIMIT) : GEMINI_DEFAULT_DAILY_LIMIT;
   const key = `gemini:${uid}:${new Date().toISOString().slice(0, 10)}`;

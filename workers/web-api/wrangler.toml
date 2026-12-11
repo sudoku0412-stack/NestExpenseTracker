@@ -17,7 +17,8 @@ ALLOWED_ORIGINS = "https://nestexpensetracker.craftloop.ca,https://nestexpensetr
 #                       `npx wrangler secret put GEMINI_API_KEY --name nest-web-api`.
 #                       In Google Cloud, limit this key to the Generative Language API only.
 #
-# Optional: a KV namespace makes the per-user daily Gemini cap exact across isolates.
+# Optional: a KV namespace shares the per-user daily Gemini cap across isolates. KV has no
+# atomic increment, so parallel bursts can go slightly over; it bounds abuse, not an exact meter.
 #   npx wrangler kv namespace create GEMINI_USAGE   then uncomment and paste the id:
 # [[kv_namespaces]]
 # binding = "GEMINI_USAGE"
