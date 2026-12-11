@@ -98,6 +98,11 @@ jobs:
             --output ./build-output.aab
 
       - name: Upload AAB artifact
+        # This repo is public, so an Actions artifact can be downloaded by any
+        # signed-in GitHub user, and a built app carries everything in the
+        # app config. Uploads stay off unless the repo variable
+        # UPLOAD_BUILD_ARTIFACTS is 'true' (only set it if the repo is private).
+        if: vars.UPLOAD_BUILD_ARTIFACTS == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: nestexpensetracker-production-aab-${{ github.sha }}

@@ -12,3 +12,15 @@ ALLOWED_ORIGINS = "https://nestexpensetracker.craftloop.ca,https://nestexpensetr
 # Secret (set with `npx wrangler secret put REVENUECAT_API_KEY --name nest-web-api`):
 #   REVENUECAT_API_KEY  RevenueCat secret API key (v1, "Secret API keys"), used only to read
 #                       the signed-in user's Premium entitlement.
+#   GEMINI_API_KEY      The app's Gemini API key, used only by POST /v1/gemini/generate so the key
+#                       never ships inside the mobile app. Set with
+#                       `npx wrangler secret put GEMINI_API_KEY --name nest-web-api`.
+#                       In Google Cloud, limit this key to the Generative Language API only.
+#
+# Optional: a KV namespace makes the per-user daily Gemini cap exact across isolates.
+#   npx wrangler kv namespace create GEMINI_USAGE   then uncomment and paste the id:
+# [[kv_namespaces]]
+# binding = "GEMINI_USAGE"
+# id = "<namespace id>"
+# Optional cap override (default 200 calls per user per day):
+# GEMINI_DAILY_LIMIT = "200"   (put under [vars])

@@ -238,12 +238,14 @@ module.exports = ({ config }) => {
       googleWebClientId:
         process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ??
         '858326644205-etreldr96iispa3mr6cv6vcfv1ivukf1.apps.googleusercontent.com',
-      // Gemini API key for AI-powered classification — sourced from the
-      // EAS sensitive env var GEMINI_API_KEY at build/update time so the
-      // raw value never lives in this repo. Restricted server-side to
-      // this app's package + SHA-1 so an extracted key can't be abused
-      // outside the app.
-      geminiApiKey: process.env.GEMINI_API_KEY,
+      // Our own server (workers/web-api). The app's Gemini key lives there
+      // as a Worker secret and is NEVER put in this config: everything in
+      // `extra` ships inside the APK/AAB and can be pulled out by anyone.
+      // A Gemini key that used to sit here is what got the
+      // balancesheet-android Google Cloud project suspended for
+      // "hijacked resources" (Nov 30 and Dec 9, 2026). Do not add a
+      // GEMINI_API_KEY (or any other paid-API secret) back to `extra`.
+      webApiBase: process.env.WEB_API_BASE ?? 'https://nest-web-api.kmaz285.workers.dev',
       // RevenueCat public SDK keys — these are public by design (RC's
       // own docs: safe to embed client-side, distinct from the secret
       // key used only in RC's own dashboard/API). Android and iOS use

@@ -19,7 +19,7 @@ at the bottom).
 | `version` (user-visible) | ✅ | `1.0.0` in app.config.js |
 | Target Android API 34+ | ✅ | Expo SDK 51 default |
 | Production EmailJS env vars set | ✅ | `eas env:create ... --environment production` already run for the three EMAILJS_* vars |
-| Production Gemini key set | ⚠️ | `GEMINI_API_KEY` set on preview — check it's also on production: `eas env:list --environment production` |
+| Gemini key off the device | ⚠️ | Key lives only in the `nest-web-api` Worker secret `GEMINI_API_KEY`. Delete `GEMINI_API_KEY` from EAS env (`eas env:list`) so no build can carry it |
 | Production Firestore rules deployed | ✅ | Rules in Firebase console support members + invitees |
 | App icon at 512×512 PNG | ⚠️ | Currently `./assets/icon.png` — Play needs a 512×512 PNG without transparency for the store listing |
 

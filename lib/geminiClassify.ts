@@ -1,26 +1,26 @@
 import { Category } from '../types';
 import { ALL_CATEGORIES } from '../constants/categories';
+import { GeminiCredential, hasGeminiCredential, postGenerateContent } from './geminiProxy';
 
 // Gemini 2.5 Flash — fast and cheap (free tier 1500 req/day for personal
 // use), well-suited to short structured-extraction prompts.
 const MODEL = 'gemini-2.5-flash';
-const ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
 
 export type ClassifyGeminiResult =
   | { ok: true; category: Category }
   | { ok: false; error: string };
 
 /**
- * Classify a single line-item name by calling the Gemini API directly
- * from the device. Returns one of ALL_CATEGORIES — anything unparseable
- * falls back to 'Other'.
+ * Classify a single line-item name with Gemini — either with the user's
+ * own key (BYOK) or through our server (GEMINI_VIA_SERVER). Returns one
+ * of ALL_CATEGORIES — anything unparseable falls back to 'Other'.
  */
 export async function classifyWithGemini(
   itemName: string,
-  apiKey: string,
+  cred: GeminiCredential,
   signal?: AbortSignal,
 ): Promise<ClassifyGeminiResult> {
-  if (!apiKey || !itemName.trim()) {
+  if (!hasGeminiCredential(cred) || !itemName.trim()) {
     return { ok: false, error: 'missing key or name' };
   }
 
@@ -33,10 +33,9 @@ export async function classifyWithGemini(
 
   let resp: Response;
   try {
-    resp = await fetch(`${ENDPOINT}?key=${encodeURIComponent(apiKey)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    resp = await postGenerateContent(
+      MODEL,
+      {
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
         generationConfig: {
           maxOutputTokens: 16,
@@ -47,9 +46,10 @@ export async function classifyWithGemini(
           // before any reply is emitted.
           thinkingConfig: { thinkingBudget: 0 },
         },
-      }),
+      },
+      cred,
       signal,
-    });
+    );
   } catch (e) {
     return { ok: false, error: `network: ${(e as Error)?.message ?? 'unknown'}` };
   }

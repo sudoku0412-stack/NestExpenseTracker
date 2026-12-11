@@ -1,11 +1,11 @@
 import { Category, LineItem } from '../types';
 import { ALL_CATEGORIES } from '../constants/categories';
 import { mergeDiscountLines } from './parser';
+import { GeminiCredential, hasGeminiCredential, postGenerateContent } from './geminiProxy';
 
 // Gemini 2.5 Flash with structured-JSON output. Free-tier-friendly and
 // dramatically more robust than regex for messy phone-camera OCR.
 const MODEL = 'gemini-2.5-flash';
-const ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
 
 export type GeminiReceipt = {
   storeName: string;
@@ -230,11 +230,11 @@ export function formatExamples(examples: CorrectionExample[]): string {
  */
 export async function parseReceiptWithGemini(
   rawText: string,
-  apiKey: string,
+  cred: GeminiCredential,
   signal?: AbortSignal,
   examples: CorrectionExample[] = [],
 ): Promise<GeminiParseResult> {
-  if (!apiKey || !rawText.trim()) {
+  if (!hasGeminiCredential(cred) || !rawText.trim()) {
     return { ok: false, kind: 'no-key', error: 'missing key or text' };
   }
 
@@ -249,10 +249,9 @@ export async function parseReceiptWithGemini(
 
   let resp: Response;
   try {
-    resp = await fetch(`${ENDPOINT}?key=${encodeURIComponent(apiKey)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    resp = await postGenerateContent(
+      MODEL,
+      {
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
         generationConfig: {
           responseMimeType: 'application/json',
@@ -268,9 +267,10 @@ export async function parseReceiptWithGemini(
           // full budget goes to the actual JSON output.
           thinkingConfig: { thinkingBudget: 0 },
         },
-      }),
+      },
+      cred,
       signal,
-    });
+    );
   } catch (e) {
     return {
       ok: false,
