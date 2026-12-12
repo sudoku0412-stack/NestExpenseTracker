@@ -86,10 +86,25 @@ jobs:
       - name: Show the lock file changes
         if: steps.install.outcome == 'failure'
         run: |
-          # Also as an annotation on the check, so the refresh can be read
-          # and applied without downloading the artifact.
-          diff=$(git diff ios/Podfile.lock | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{printf "%s%%0A", $0}')
-          echo "::notice title=Podfile.lock refresh::${diff}"
+          # Also as annotations on the check (numbered parts, since one
+          # annotation holds about 4 KB), so the refresh can be read and
+          # applied with `git apply --unidiff-zero` without the artifact.
+          git diff -U0 ios/Podfile.lock > lock.diff
+          python3 - lock.diff <<'PY'
+          import sys
+          lines = open(sys.argv[1]).read().splitlines(keepends=True)
+          parts, cur = [], ''
+          for line in lines:
+              if len(cur) + len(line) > 3000 and cur:
+                  parts.append(cur)
+                  cur = ''
+              cur += line
+          if cur:
+              parts.append(cur)
+          for i, part in enumerate(parts, 1):
+              msg = part.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print(f'::notice title=Podfile.lock refresh {i}/{len(parts)}::{msg}')
+          PY
 
       - name: Fail if the lock file needed a refresh
         if: steps.install.outcome == 'failure'
