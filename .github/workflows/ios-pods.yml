@@ -1,0 +1,144 @@
+name: iOS pods check
+
+# Checks that ios/Podfile.lock still matches package.json and ios/Podfile,
+# and that the iOS app still compiles, whenever a pull request touches
+# native dependencies. iOS releases are archived locally in Xcode (see
+# HANDOVER.md), so nothing else in CI ever runs `pod install`; without this
+# a stale lock file only shows up on the release Mac.
+#
+# If the lock file is stale, the job refreshes the Firebase family of pods,
+# uploads the refreshed ios/Podfile.lock as an artifact (it holds pod names,
+# versions and checksums only, no keys), and fails so the refresh gets
+# committed before the compile runs. The compile is an unsigned Debug build for the simulator with a
+# placeholder GoogleService-Info.plist; it signs nothing and produces no
+# installable app.
+
+on:
+  pull_request:
+    paths:
+      - 'ios/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/ios-pods.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-pods-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pods:
+    name: Pod install and simulator compile
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          pod --version
+
+      - name: pod install
+        id: install
+        continue-on-error: true
+        working-directory: ios
+        run: pod install --repo-update
+
+      - name: Refresh the Firebase pods in the lock file
+        if: steps.install.outcome == 'failure'
+        working-directory: ios
+        run: |
+          pod update \
+            Firebase FirebaseCore FirebaseCoreInternal FirebaseCoreExtension \
+            FirebaseAuth FirebaseAuthInterop FirebaseAppCheckInterop \
+            FirebaseFirestore FirebaseFirestoreInternal FirebaseSharedSwift \
+            FirebaseStorage RecaptchaInterop \
+            gRPC-C++ gRPC-Core BoringSSL-GRPC abseil leveldb-library nanopb \
+            GoogleUtilities GTMSessionFetcher PromisesObjC GoogleDataTransport \
+            RNFBApp RNFBAuth RNFBFirestore RNFBStorage
+
+      - name: Upload refreshed Podfile.lock
+        if: steps.install.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Podfile.lock
+          path: ios/Podfile.lock
+          retention-days: 7
+
+      - name: Show the lock file changes
+        if: steps.install.outcome == 'failure'
+        run: |
+          # Also as annotations on the check (numbered parts, since one
+          # annotation holds about 4 KB), so the refresh can be read and
+          # applied with `git apply --unidiff-zero` without the artifact.
+          git diff -U0 ios/Podfile.lock > lock.diff
+          python3 - lock.diff <<'PY'
+          import sys
+          lines = open(sys.argv[1]).read().splitlines(keepends=True)
+          parts, cur = [], ''
+          for line in lines:
+              if len(cur) + len(line) > 3000 and cur:
+                  parts.append(cur)
+                  cur = ''
+              cur += line
+          if cur:
+              parts.append(cur)
+          for i, part in enumerate(parts, 1):
+              msg = part.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print(f'::notice title=Podfile.lock refresh {i}/{len(parts)}::{msg}')
+          PY
+
+      - name: Fail if the lock file needed a refresh
+        if: steps.install.outcome == 'failure'
+        run: |
+          echo "::error::ios/Podfile.lock was out of date. Commit the refreshed lock file from this run's Podfile.lock artifact."
+          exit 1
+
+      - name: Report locked Firebase versions
+        run: grep -E '^  - (Firebase|FirebaseFirestore|RNFB[A-Za-z]+) \(' ios/Podfile.lock
+
+      - name: Placeholder GoogleService-Info.plist for the compile
+        run: |
+          cat > ios/ReceiptScanner/GoogleService-Info.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>API_KEY</key><string>placeholder</string>
+            <key>GCM_SENDER_ID</key><string>000000000000</string>
+            <key>BUNDLE_ID</key><string>placeholder.ci</string>
+            <key>PROJECT_ID</key><string>placeholder-ci</string>
+            <key>GOOGLE_APP_ID</key><string>1:000000000000:ios:0000000000000000</string>
+          </dict>
+          </plist>
+          PLIST
+
+      - name: Simulator compile (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -workspace ios/ReceiptScanner.xcworkspace \
+            -scheme ReceiptScanner \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            build | tail -n 200

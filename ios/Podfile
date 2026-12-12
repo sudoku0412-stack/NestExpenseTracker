@@ -4,6 +4,16 @@ require File.join(File.dirname(`node --print "require.resolve('react-native/pack
 require 'json'
 podfile_properties = JSON.parse(File.read(File.join(__dir__, 'Podfile.properties.json'))) rescue {}
 
+# Pin the Firebase Apple SDK to 12.19.3, the CocoaPods release Firebase
+# names as patched for the eMudhra intermediate-CA compromise (its Nov 3
+# 2026 notice: FirebaseFirestore 13.1.0 and earlier, except 12.19.3, can
+# trust forged TLS certificates, because the SDK compiles its root
+# certificate bundle into the app). @react-native-firebase 23.8.8 defaults
+# to 12.10.0, which is still affected; every RNFB podspec honours this
+# global. Remove it once RNFB is on a release that defaults to a patched
+# SDK (26.4.1+ or 27.1.0+, both of which need the New Architecture).
+$FirebaseSDKVersion = '12.19.3'
+
 ENV['RCT_NEW_ARCH_ENABLED'] = podfile_properties['newArchEnabled'] == 'true' ? '1' : '0'
 ENV['EX_DEV_CLIENT_NETWORK_INSPECTOR'] = podfile_properties['EX_DEV_CLIENT_NETWORK_INSPECTOR']
 
