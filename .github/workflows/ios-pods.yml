@@ -9,7 +9,7 @@ name: iOS pods check
 # If the lock file is stale, the job refreshes the Firebase family of pods,
 # uploads the refreshed ios/Podfile.lock as an artifact (it holds pod names,
 # versions and checksums only, no keys), and fails so the refresh gets
-# committed. The compile is an unsigned Debug build for the simulator with a
+# committed before the compile runs. The compile is an unsigned Debug build for the simulator with a
 # placeholder GoogleService-Info.plist; it signs nothing and produces no
 # installable app.
 
@@ -83,6 +83,20 @@ jobs:
           path: ios/Podfile.lock
           retention-days: 7
 
+      - name: Show the lock file changes
+        if: steps.install.outcome == 'failure'
+        run: |
+          # Also as an annotation on the check, so the refresh can be read
+          # and applied without downloading the artifact.
+          diff=$(git diff ios/Podfile.lock | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{printf "%s%%0A", $0}')
+          echo "::notice title=Podfile.lock refresh::${diff}"
+
+      - name: Fail if the lock file needed a refresh
+        if: steps.install.outcome == 'failure'
+        run: |
+          echo "::error::ios/Podfile.lock was out of date. Commit the refreshed lock file from this run's Podfile.lock artifact."
+          exit 1
+
       - name: Report locked Firebase versions
         run: grep -E '^  - (Firebase|FirebaseFirestore|RNFB[A-Za-z]+) \(' ios/Podfile.lock
 
@@ -113,9 +127,3 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             CODE_SIGNING_ALLOWED=NO \
             build | tail -n 200
-
-      - name: Fail if the lock file needed a refresh
-        if: steps.install.outcome == 'failure'
-        run: |
-          echo "::error::ios/Podfile.lock was out of date. Commit the refreshed lock file from this run's Podfile.lock artifact."
-          exit 1
