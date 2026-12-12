@@ -49,6 +49,7 @@ import {
   parseGeminiPayload,
 } from '../../lib/geminiParseReceipt';
 import { parseReceiptWithCloudflare } from '../../lib/cloudflareReceiptParse';
+import { GEMINI_VIA_SERVER, getWebApiBase } from '../../lib/geminiProxy';
 import { getGeminiApiKey, getCurrency, getAiParseCountThisMonth, incrementAiParseCount } from '../../lib/secureStorage';
 import { useEntitlements } from '../../lib/EntitlementsContext';
 import { CustomCategoryPicker } from '../../components/ui/CustomCategoryPicker';
@@ -1641,16 +1642,18 @@ export default function ScanScreen() {
 
   const runAiParse = async (text: string) => {
     const extra = (Constants.expoConfig?.extra ?? {}) as {
-      geminiApiKey?: string;
       parseEndpoint?: string;
       parseEndpointSecret?: string;
     };
-    const sharedGeminiKey = extra.geminiApiKey;
+    // The app's own Gemini key lives only on our server (workers/web-api);
+    // the app sends the user's Firebase ID token instead of a key. Needs a
+    // signed-in user and a configured server URL.
+    const canUseServerGemini = !!getWebApiBase() && !!user?.uid;
     const workerEndpoint = extra.parseEndpoint;
     const workerSecret = extra.parseEndpointSecret;
     const userGeminiKey = await getGeminiApiKey().catch(() => null);
 
-    if (!sharedGeminiKey && !workerEndpoint && !userGeminiKey) {
+    if (!canUseServerGemini && !workerEndpoint && !userGeminiKey) {
       setAiError({ kind: 'no-key', message: 'AI not configured for this build.' });
       return;
     }
@@ -1699,7 +1702,7 @@ export default function ScanScreen() {
 
       // Backend selection priority:
       //   1. User's own Gemini key (BYOK) — best quality, their quota
-      //   2. App-bundled shared Gemini key — works until daily quota
+      //   2. The app's Gemini key, used through our server (never on device)
       //   3. Cloudflare Worker proxy — free Llama 3.3 fallback
       //
       // Each step falls through to the next on rate-limit / auth /
@@ -1734,9 +1737,9 @@ export default function ScanScreen() {
             r.kind === 'server' ||
             r.kind === 'no-key'));
 
-      if (isFallbackWorthy(aiResult) && sharedGeminiKey) {
+      if (isFallbackWorthy(aiResult) && canUseServerGemini) {
         aiResult = await tryBackend(() =>
-          parseReceiptWithGemini(text, sharedGeminiKey, undefined, examples),
+          parseReceiptWithGemini(text, GEMINI_VIA_SERVER, undefined, examples),
         );
       }
 

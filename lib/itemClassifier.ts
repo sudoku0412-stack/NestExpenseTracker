@@ -13,6 +13,7 @@ import {
 } from './secureStorage';
 import { classifyWithAnthropic } from './anthropicClassify';
 import { classifyWithGemini } from './geminiClassify';
+import { GEMINI_VIA_SERVER, getWebApiBase } from './geminiProxy';
 
 /**
  * Classify a single item by name. Layered approach:
@@ -45,14 +46,14 @@ export async function classifyItemAsync(name: string): Promise<Category> {
     return local;
   }
 
-  // Step 3: direct AI call. Prefer the built-in Gemini key (free for
-  // users) over a user-provided Anthropic key. Both paths cache results
-  // identically; whichever responds first wins for this item.
-  const geminiKey = (Constants.expoConfig?.extra as { geminiApiKey?: string } | undefined)
-    ?.geminiApiKey;
-  if (geminiKey) {
+  // Step 3: Gemini through our own server (workers/web-api), which holds
+  // the app's Gemini key — free for users, and no key ships in the app.
+  // Preferred over a user-provided Anthropic key. Both paths cache results
+  // identically. postGenerateContent throws when the user isn't signed in,
+  // which lands in the catch below and falls through.
+  if (getWebApiBase()) {
     try {
-      const result = await classifyWithGemini(cleaned, geminiKey);
+      const result = await classifyWithGemini(cleaned, GEMINI_VIA_SERVER);
       if (result.ok && isValidCategory(result.category)) {
         await setCachedItemClassification(cleaned, result.category, 'remote');
         return result.category;

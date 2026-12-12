@@ -3,6 +3,12 @@
  *
  *   GET  /v1/premium        -> { premium: boolean }   RevenueCat entitlement for the signed-in user
  *   POST /v1/parse-receipt  -> parsed receipt JSON    Workers AI vision, Premium only
+ *   POST /v1/gemini/generate -> Gemini generateContent envelope (mobile app's AI parse/classify)
+ *
+ * /v1/gemini/generate holds the app's Gemini key as a Worker secret so it never ships inside
+ * the mobile app (a key in the APK got the balancesheet-android Cloud project suspended).
+ * It only forwards text prompts to an allow-listed model, caps prompt and output size, and
+ * limits each signed-in user to GEMINI_DAILY_LIMIT calls a day.
  *
  * Every request must carry a Firebase ID token (Authorization: Bearer ...). It is verified
  * here against Google's public keys, so the uid cannot be spoofed.
@@ -13,12 +19,34 @@ interface Env {
   FIREBASE_PROJECT_ID: string;
   ALLOWED_ORIGINS: string;
   REVENUECAT_API_KEY?: string;
+  /** Secret: the app's Gemini API key (wrangler secret put GEMINI_API_KEY). */
+  GEMINI_API_KEY?: string;
+  /** Optional per-user daily cap for /v1/gemini/generate (default 200). */
+  GEMINI_DAILY_LIMIT?: string;
+  /**
+   * Optional KV namespace for the daily cap, shared across isolates. KV has no atomic
+   * increment, so a burst of parallel calls can slip a few past the cap; it bounds abuse,
+   * it isn't an exact meter. Without it the cap is per-isolate, best effort.
+   */
+  GEMINI_USAGE?: {
+    get: (key: string) => Promise<string | null>;
+    put: (key: string, value: string, opts?: { expirationTtl?: number }) => Promise<void>;
+  };
 }
 
 const PREMIUM_ENTITLEMENT_ID = 'premium';
 const JWKS_URL = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
 const VISION_MODEL = '@cf/meta/llama-3.2-11b-vision-instruct';
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
+
+const GEMINI_ALLOWED_MODELS = new Set(['gemini-2.5-flash']);
+// The app's receipt prompt is ~9k chars of instructions + up to 8k of OCR + up to 3
+// correction examples (1.5k OCR each plus their item lists), so leave room for that.
+const GEMINI_MAX_PROMPT_CHARS = 60_000;
+const GEMINI_MAX_OUTPUT_TOKENS = 4096;
+const GEMINI_MAX_BODY_BYTES = 192 * 1024;
+const GEMINI_DEFAULT_DAILY_LIMIT = 200;
+const geminiUsageFallback = new Map<string, number>();
 
 type Jwk = JsonWebKey & { kid: string };
 let jwksCache: { keys: Jwk[]; at: number } | null = null;
@@ -78,6 +106,58 @@ const PARSE_PROMPT = `You read a photo of a store receipt. Reply with ONLY a JSO
  "lineItems": [{"name": string, "amount": number}]}
 Amounts are plain numbers in the receipt's own currency. Use a negative amount for discounts. If a value is unreadable use null.`;
 
+type GeminiPart = { text?: unknown };
+type GeminiContent = { role?: unknown; parts?: unknown };
+
+/**
+ * Validate the app's generateContent request and rebuild it from allowed fields only:
+ * text parts, and a generationConfig with output tokens capped. Returns null if invalid.
+ */
+function sanitizeGeminiRequest(raw: unknown): { contents: unknown[]; generationConfig: Record<string, unknown> } | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const { contents, generationConfig } = raw as { contents?: unknown; generationConfig?: unknown };
+  if (!Array.isArray(contents) || contents.length === 0 || contents.length > 4) return null;
+  let chars = 0;
+  const cleanContents: unknown[] = [];
+  for (const c of contents as GeminiContent[]) {
+    if (!c || typeof c !== 'object' || !Array.isArray(c.parts) || c.parts.length === 0) return null;
+    const role = c.role === 'model' ? 'model' : 'user';
+    const parts: { text: string }[] = [];
+    for (const p of c.parts as GeminiPart[]) {
+      if (!p || typeof p.text !== 'string') return null; // text only: no images, files or tools
+      chars += p.text.length;
+      parts.push({ text: p.text });
+    }
+    cleanContents.push({ role, parts });
+  }
+  if (chars > GEMINI_MAX_PROMPT_CHARS) return null;
+
+  const gc = (generationConfig && typeof generationConfig === 'object' ? generationConfig : {}) as Record<string, unknown>;
+  const cleanConfig: Record<string, unknown> = {};
+  for (const k of ['temperature', 'responseMimeType', 'responseSchema', 'thinkingConfig']) {
+    if (gc[k] !== undefined) cleanConfig[k] = gc[k];
+  }
+  const requested = typeof gc.maxOutputTokens === 'number' ? gc.maxOutputTokens : GEMINI_MAX_OUTPUT_TOKENS;
+  cleanConfig.maxOutputTokens = Math.max(1, Math.min(requested, GEMINI_MAX_OUTPUT_TOKENS));
+  return { contents: cleanContents, generationConfig: cleanConfig };
+}
+
+/** Counts one call for this uid today (approximate under parallel calls, see GEMINI_USAGE). Returns false once the cap is reached. */
+async function takeGeminiQuota(uid: string, env: Env): Promise<boolean> {
+  const limit = Number(env.GEMINI_DAILY_LIMIT) > 0 ? Number(env.GEMINI_DAILY_LIMIT) : GEMINI_DEFAULT_DAILY_LIMIT;
+  const key = `gemini:${uid}:${new Date().toISOString().slice(0, 10)}`;
+  if (env.GEMINI_USAGE) {
+    const used = Number((await env.GEMINI_USAGE.get(key)) ?? '0');
+    if (used >= limit) return false;
+    await env.GEMINI_USAGE.put(key, String(used + 1), { expirationTtl: 2 * 24 * 60 * 60 });
+    return true;
+  }
+  const used = geminiUsageFallback.get(key) ?? 0;
+  if (used >= limit) return false;
+  geminiUsageFallback.set(key, used + 1);
+  return true;
+}
+
 function cors(req: Request, env: Env): Record<string, string> {
   const origin = req.headers.get('Origin') ?? '';
   const allowed = env.ALLOWED_ORIGINS.split(',').map((s) => s.trim());
@@ -131,6 +211,37 @@ export default {
       } catch {
         return json({ error: 'could not read the receipt' }, 422, headers);
       }
+    }
+
+    if (url.pathname === '/v1/gemini/generate' && req.method === 'POST') {
+      if (!env.GEMINI_API_KEY) return json({ error: 'ai not configured' }, 503, headers);
+      if (Number(req.headers.get('Content-Length') ?? '0') > GEMINI_MAX_BODY_BYTES) {
+        return json({ error: 'request too large' }, 413, headers);
+      }
+      let body: { model?: unknown; request?: unknown };
+      try {
+        body = (await req.json()) as { model?: unknown; request?: unknown };
+      } catch {
+        return json({ error: 'invalid body' }, 400, headers);
+      }
+      const model = typeof body.model === 'string' ? body.model : '';
+      if (!GEMINI_ALLOWED_MODELS.has(model)) return json({ error: 'model not allowed' }, 400, headers);
+      const clean = sanitizeGeminiRequest(body.request);
+      if (!clean) return json({ error: 'invalid request' }, 400, headers);
+      if (!(await takeGeminiQuota(uid, env))) return json({ error: 'daily AI limit reached' }, 429, headers);
+      let upstream: Response;
+      try {
+        upstream = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
+          body: JSON.stringify(clean),
+        });
+      } catch {
+        return json({ error: 'ai unavailable' }, 502, headers);
+      }
+      // A problem with OUR key is a server fault, not the caller's, so don't pass 401/403 through.
+      const status = upstream.status === 401 || upstream.status === 403 ? 502 : upstream.status;
+      return new Response(await upstream.text(), { status, headers: { 'Content-Type': 'application/json', ...headers } });
     }
 
     return json({ error: 'not found' }, 404, headers);

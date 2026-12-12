@@ -35,8 +35,12 @@ You'll also need:
 - `google-services.json` for Android Firebase (download from the
   Firebase console, place at repo root).
 - `GoogleService-Info.plist` for iOS Firebase (same).
-- `GEMINI_API_KEY` env var, OR a deployed Cloudflare Workers AI
-  parser (see [`scripts/PARSE_WORKER_README.md`](scripts/PARSE_WORKER_README.md)).
+- AI parsing goes through `workers/web-api` (`POST /v1/gemini/generate`),
+  which holds the Gemini key as a Worker secret
+  (`npx wrangler secret put GEMINI_API_KEY --name nest-web-api`). Never put a
+  Gemini key in the app config: anything there ships inside the APK. A
+  deployed Cloudflare Workers AI parser is the fallback (see
+  [`scripts/PARSE_WORKER_README.md`](scripts/PARSE_WORKER_README.md)).
 - For household invite emails: `EMAILJS_SERVICE_ID`,
   `EMAILJS_TEMPLATE_ID`, `EMAILJS_PUBLIC_KEY` — see
   [`scripts/PHASE3_EMAIL_INVITE_SETUP.md`](scripts/PHASE3_EMAIL_INVITE_SETUP.md).

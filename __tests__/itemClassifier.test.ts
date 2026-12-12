@@ -6,7 +6,8 @@ const mockGetAnthropicApiKey = jest.fn();
 const mockClassifyWithAnthropic = jest.fn();
 const mockClassifyWithGemini = jest.fn();
 
-let mockGeminiKey: string | undefined;
+let mockWebApiBase: string | undefined;
+const mockViaServer = { viaServer: true };
 
 jest.mock('../lib/database', () => ({
   getCachedItemClassification: (...args: unknown[]) => mockGetCachedItemClassification(...args),
@@ -27,9 +28,16 @@ jest.mock('../lib/geminiClassify', () => ({
   classifyWithGemini: (...args: unknown[]) => mockClassifyWithGemini(...args),
 }));
 
+jest.mock('../lib/geminiProxy', () => ({
+  get GEMINI_VIA_SERVER() {
+    return mockViaServer;
+  },
+  getWebApiBase: () => mockWebApiBase,
+}));
+
 jest.mock('expo-constants', () => ({
   get expoConfig() {
-    return { extra: { geminiApiKey: mockGeminiKey } };
+    return { extra: {} };
   },
 }));
 
@@ -40,7 +48,7 @@ const originalFetch = global.fetch;
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockGeminiKey = undefined;
+  mockWebApiBase = undefined;
   mockGetCachedItemClassification.mockResolvedValue(null);
   mockGetAiClassifyEnabled.mockResolvedValue(false);
   mockGetAnthropicApiKey.mockResolvedValue(null);
@@ -69,17 +77,17 @@ describe('classifyItemAsync', () => {
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
-  it('calls classifyWithGemini and caches as remote when a Gemini key is configured and local is Other', async () => {
-    mockGeminiKey = 'gemini-key';
+  it('calls classifyWithGemini through the server and caches as remote when the AI server is configured and local is Other', async () => {
+    mockWebApiBase = 'https://api.example';
     mockClassifyWithGemini.mockResolvedValue({ ok: true, category: 'Electronics' });
     const result = await classifyItemAsync('SomeMysteryItemXYZ');
     expect(result).toBe('Electronics');
-    expect(mockClassifyWithGemini).toHaveBeenCalledWith('somemysteryitemxyz', 'gemini-key');
+    expect(mockClassifyWithGemini).toHaveBeenCalledWith('somemysteryitemxyz', mockViaServer);
     expect(mockSetCachedItemClassification).toHaveBeenCalledWith('somemysteryitemxyz', 'Electronics', 'remote');
   });
 
   it('falls through to Anthropic when Gemini fails and AI-classify is enabled with a stored key', async () => {
-    mockGeminiKey = 'gemini-key';
+    mockWebApiBase = 'https://api.example';
     mockClassifyWithGemini.mockRejectedValue(new Error('quota exceeded'));
     mockGetAiClassifyEnabled.mockResolvedValue(true);
     mockGetAnthropicApiKey.mockResolvedValue('anthropic-key');
@@ -90,7 +98,7 @@ describe('classifyItemAsync', () => {
     expect(mockSetCachedItemClassification).toHaveBeenCalledWith('somemysteryitemxyz', 'Pharmacy', 'remote');
   });
 
-  it('falls through to Anthropic when there is no Gemini key at all', async () => {
+  it('falls through to Anthropic when the AI server is not configured', async () => {
     mockGetAiClassifyEnabled.mockResolvedValue(true);
     mockGetAnthropicApiKey.mockResolvedValue('anthropic-key');
     mockClassifyWithAnthropic.mockResolvedValue({ ok: true, category: 'Dining' });
