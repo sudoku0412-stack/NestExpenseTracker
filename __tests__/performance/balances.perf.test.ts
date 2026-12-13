@@ -1,4 +1,5 @@
 import { performance } from 'perf_hooks';
+import { medianMs } from './scaling';
 import { computeMemberBalances } from '../../lib/balances';
 import { Receipt, Settlement } from '../../types';
 import { HouseholdMember } from '../../lib/cloudSync';
@@ -108,13 +109,8 @@ describe('balances performance', () => {
     const large = buildReceipts(2000, memberUids); // 8x
     const settlements = buildSettlements(50, memberUids);
 
-    const t0 = performance.now();
-    computeMemberBalances(small, settlements, SELF_UID, members);
-    const smallMs = performance.now() - t0;
-
-    const t1 = performance.now();
-    computeMemberBalances(large, settlements, SELF_UID, members);
-    const largeMs = performance.now() - t1;
+    const smallMs = medianMs(() => computeMemberBalances(small, settlements, SELF_UID, members));
+    const largeMs = medianMs(() => computeMemberBalances(large, settlements, SELF_UID, members));
 
     expect(largeMs).toBeLessThan(Math.max(smallMs, 1) * 40);
   });

@@ -1,4 +1,5 @@
 import { performance } from 'perf_hooks';
+import { medianMs } from './scaling';
 import { parseReceiptText } from '../../lib/parser';
 
 /**
@@ -70,13 +71,8 @@ describe('parser performance', () => {
     const small = buildSyntheticReceiptText(200);
     const large = buildSyntheticReceiptText(1600); // 8x the items
 
-    const t0 = performance.now();
-    parseReceiptText(small);
-    const smallMs = performance.now() - t0;
-
-    const t1 = performance.now();
-    parseReceiptText(large);
-    const largeMs = performance.now() - t1;
+    const smallMs = medianMs(() => parseReceiptText(small));
+    const largeMs = medianMs(() => parseReceiptText(large));
 
     // With true O(n) behaviour, 8x the input should take roughly 8x as
     // long. Allow generous slack (up to 40x) so this doesn't flake on
