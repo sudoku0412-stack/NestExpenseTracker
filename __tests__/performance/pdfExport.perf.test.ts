@@ -1,4 +1,5 @@
 import { performance } from 'perf_hooks';
+import { medianMs } from './scaling';
 import { buildHtmlForPreview } from '../../lib/pdfExport';
 import { Receipt, Category, LineItem } from '../../types';
 
@@ -80,13 +81,12 @@ describe('pdfExport performance', () => {
     const small = buildReceipts(100, ITEMS_PER_RECEIPT);
     const large = buildReceipts(800, ITEMS_PER_RECEIPT); // 8x
 
-    const t0 = performance.now();
-    buildHtmlForPreview({ receipts: small, startLabel: 'a', endLabel: 'b' });
-    const smallMs = performance.now() - t0;
-
-    const t1 = performance.now();
-    buildHtmlForPreview({ receipts: large, startLabel: 'a', endLabel: 'b' });
-    const largeMs = performance.now() - t1;
+    const smallMs = medianMs(() =>
+      buildHtmlForPreview({ receipts: small, startLabel: 'a', endLabel: 'b' }),
+    );
+    const largeMs = medianMs(() =>
+      buildHtmlForPreview({ receipts: large, startLabel: 'a', endLabel: 'b' }),
+    );
 
     expect(largeMs).toBeLessThan(Math.max(smallMs, 1) * 40);
   });

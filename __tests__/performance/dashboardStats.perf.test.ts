@@ -1,4 +1,5 @@
 import { performance } from 'perf_hooks';
+import { medianMs } from './scaling';
 import { computeStats } from '../../lib/dashboardStats';
 import { Receipt, Category, LineItem } from '../../types';
 
@@ -68,13 +69,8 @@ describe('dashboardStats performance', () => {
     const small = buildReceipts(250, ITEMS_PER_RECEIPT);
     const large = buildReceipts(2000, ITEMS_PER_RECEIPT); // 8x
 
-    const t0 = performance.now();
-    computeStats(small);
-    const smallMs = performance.now() - t0;
-
-    const t1 = performance.now();
-    computeStats(large);
-    const largeMs = performance.now() - t1;
+    const smallMs = medianMs(() => computeStats(small));
+    const largeMs = medianMs(() => computeStats(large));
 
     expect(largeMs).toBeLessThan(Math.max(smallMs, 1) * 40);
   });

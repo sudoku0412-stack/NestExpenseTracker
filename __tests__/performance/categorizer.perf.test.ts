@@ -1,4 +1,5 @@
 import { performance } from 'perf_hooks';
+import { medianMs } from './scaling';
 import { categorizeItem, detectCategory } from '../../lib/categorizer';
 
 /**
@@ -59,16 +60,14 @@ describe('categorizer performance', () => {
   });
 
   it('scales roughly linearly with item count', () => {
-    const run = (n: number) => {
-      const t0 = performance.now();
+    const run = (n: number) => () => {
       for (let i = 0; i < n; i++) {
         categorizeItem(`${ITEM_NAMES[i % ITEM_NAMES.length]} #${i}`);
       }
-      return performance.now() - t0;
     };
 
-    const small = run(500);
-    const large = run(4000); // 8x
+    const small = medianMs(run(500));
+    const large = medianMs(run(4000)); // 8x
 
     // Allow generous slack; a true O(n^2) regression would show ~64x.
     expect(large).toBeLessThan(Math.max(small, 1) * 40);
